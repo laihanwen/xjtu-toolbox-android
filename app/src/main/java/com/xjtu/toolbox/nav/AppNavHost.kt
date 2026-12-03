@@ -72,7 +72,6 @@ import com.xjtu.toolbox.faculty.FacultyAvatar
 import com.xjtu.toolbox.faculty.FacultyScreen
 import com.xjtu.toolbox.feedback.AppFeedbackSource
 import com.xjtu.toolbox.feedback.FeedbackScreen
-import com.xjtu.toolbox.fitness.FitnessScreen
 import com.xjtu.toolbox.game.GamesScreen
 import com.xjtu.toolbox.game.g2048.Gpa2048Screen
 import com.xjtu.toolbox.game.go.GoScreen
@@ -87,9 +86,12 @@ import com.xjtu.toolbox.iclassface.AppIclassfaceSource
 import com.xjtu.toolbox.iclassface.IclassfaceScreen
 import com.xjtu.toolbox.home.HomeStats
 import com.xjtu.toolbox.jiaocai.AppJiaocaiScreen
+import com.xjtu.toolbox.jiaocai1.AndroidLocalPdfStore
 import com.xjtu.toolbox.jiaocai1.Jiaocai1ReaderScreen
 import com.xjtu.toolbox.jiaocai1.AppJiaocai1ShelfStore
 import com.xjtu.toolbox.jiaocai1.AppJiaocai1Source
+import com.xjtu.toolbox.jiaocai1.LocalPdfJiaocai1Source
+import com.xjtu.toolbox.jiaocai1.isLocalPdfSsno
 import com.xjtu.toolbox.judge.JudgeScreen
 import com.xjtu.toolbox.jwapp.AppJwappScoreSource
 import com.xjtu.toolbox.jwapp.JwappScoreScreen
@@ -158,15 +160,17 @@ class AppPageDeps(
  */
 fun isStandaloneHostable(route: AppRoute): Boolean = when (route) {
     is AppRoute.Main, is AppRoute.PaymentCode, is AppRoute.Schedule, is AppRoute.Agent, is AppRoute.Zyxf -> false
-    is AppRoute.Lms, is AppRoute.Jiaocai1Reader, is AppRoute.Browser, is AppRoute.CommunityPost, is AppRoute.NoticeDetail -> true
+    is AppRoute.Lms, is AppRoute.Jiaocai1Reader, is AppRoute.Browser, is AppRoute.CommunityPost, is AppRoute.NoticeDetail,
+    is AppRoute.GrowthBusiness, is AppRoute.DownloadManager -> true
     else -> route in standaloneHostedRoutes
 }
 
 /** [appPageEntries] 里以 data object 形式注册过的页面（带参数的上面单独判断）。 */
 private val standaloneHostedRoutes: Set<AppRoute> = setOf(
     AppRoute.EmptyRoom, AppRoute.Notification, AppRoute.Attendance, AppRoute.Judge, AppRoute.SsActivity, AppRoute.TermReport, AppRoute.SuperApp,
+    AppRoute.StudentGrowth, AppRoute.GrowthMessages, AppRoute.GrowthServices, AppRoute.HolidayRegistration, AppRoute.OffCampusHousing,
     AppRoute.JwappScore, AppRoute.Library, AppRoute.CampusCard, AppRoute.Coupon,
-    AppRoute.Transcript, AppRoute.Venue, AppRoute.DownloadManager, AppRoute.Jiaocai,
+    AppRoute.Transcript, AppRoute.Venue, AppRoute.Jiaocai,
     AppRoute.Jiaocai1, AppRoute.SchoolCourse, AppRoute.SchoolCalendar, AppRoute.YellowPage, AppRoute.CampusBus, AppRoute.DegreeProgress,
     AppRoute.Fitness, AppRoute.Iclassface, AppRoute.Settings, AppRoute.Inbox, AppRoute.QrScan,
     AppRoute.Community, AppRoute.Feedback, AppRoute.Faculty, AppRoute.Accounts, AppRoute.WebVpnConverter,
@@ -317,6 +321,36 @@ fun NavEntryBuilder.appPageEntries(
         if (site != null) content(site) else LaunchedEffect(Unit) { back() }
     }
 
+    @Composable
+    fun InboxPage() {
+        val inboxContext = androidx.compose.ui.platform.LocalContext.current
+        val sessionManager = loginState.sessionManager
+        com.xjtu.toolbox.inbox.InboxScreen(
+            source = remember(inboxContext, sessionManager, loginState.accountId) {
+                com.xjtu.toolbox.inbox.AppInboxSource(sessionManager,
+                    com.xjtu.toolbox.inbox.appInboxLibraryBooking(inboxContext, sessionManager))
+            },
+            onBack = back,
+            onOpen = { router.open(it) },
+            account = loginState.accountId.ifEmpty { null },
+            onAskPidai = { item ->
+                com.xjtu.toolbox.agent.AgentPendingPrompt.set(
+                    "展开说说「${item.title}」",
+                    snapshot = "用户从消息收纳里你发的这条消息点进来：\n${item.title}\n${item.body}",
+                )
+                router.open(AppRoute.Agent)
+            },
+            onForwardToAgent = { sendToPidai(it, router::open) },
+            termStart = androidx.compose.runtime.produceState<kotlinx.datetime.LocalDate?>(null, inboxContext) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        com.xjtu.toolbox.schedule.ScheduleCache.readCurrentTermSchedule(com.xjtu.toolbox.data.DataCache(inboxContext))?.start
+                    }.getOrNull()
+                }
+            }.value,
+        )
+    }
+
     run {
         // 底栏那几格被用户移出底栏后，作为普通页压栈
         page<AppRoute.Schedule>(transition = expand(AppRoute.Schedule::class)) {
@@ -326,7 +360,7 @@ fun NavEntryBuilder.appPageEntries(
             AgentRoutePage(loginState, onNavigate = router::open, onBack = back)
         }
         page<AppRoute.Zyxf>(transition = expand(AppRoute.Zyxf::class)) {
-            ZyxfRoutePage(onBack = back)
+            ZyxfRoutePage(onBack = back, onLocateDownload = { router.open(AppRoute.DownloadManager(focusFileUri = it)) })
         }
 
         page<AppRoute.EmptyRoom>(transition = expand(AppRoute.EmptyRoom::class)) {
@@ -394,6 +428,39 @@ fun NavEntryBuilder.appPageEntries(
                     onOpenWeb = { url -> router.open(AppRoute.Browser(url)) },
                     locate = { com.xjtu.toolbox.agent.AgentLocation.current(locationContext) },
                 )
+            }
+        }
+        page<AppRoute.StudentGrowth>(transition = expand(AppRoute.StudentGrowth::class)) {
+            WithSite("ss_growth") {
+                com.xjtu.toolbox.growth.GrowthServicesScreen(it, back, onNavigate = { route -> router.open(route) },
+                    onOpenWeb = { url -> router.open(AppRoute.Browser(url, bare = true)) }, route = AppRoute.StudentGrowth)
+            }
+        }
+        page<AppRoute.GrowthMessages>(transition = expand(AppRoute.GrowthMessages::class)) {
+            InboxPage()
+        }
+        page<AppRoute.GrowthServices>(transition = expand(AppRoute.GrowthServices::class)) {
+            WithSite("ss_growth") {
+                com.xjtu.toolbox.growth.GrowthServicesScreen(it, back, onNavigate = { route -> router.open(route) },
+                    onOpenWeb = { url -> router.open(AppRoute.Browser(url, bare = true)) })
+            }
+        }
+        page<AppRoute.GrowthBusiness>(transition = expand(AppRoute.GrowthBusiness::class)) { route ->
+            val manager = loginState.sessionManager
+            if (manager != null) com.xjtu.toolbox.growth.GrowthBusinessScreen(route.app, manager, loginState.accountId, back,
+                onOpenWeb = { url -> router.open(AppRoute.Browser(url)) }, onOpenBusiness = { app -> router.open(AppRoute.GrowthBusiness(app)) })
+            else LaunchedEffect(Unit) { back() }
+        }
+        page<AppRoute.HolidayRegistration>(transition = expand(AppRoute.HolidayRegistration::class)) {
+            WithSite("ss_holiday") {
+                com.xjtu.toolbox.growth.GrowthScreen(it, com.xjtu.toolbox.growth.GrowthService.HOLIDAY, back,
+                    onOpenWeb = { url -> router.open(AppRoute.Browser(url)) })
+            }
+        }
+        page<AppRoute.OffCampusHousing>(transition = expand(AppRoute.OffCampusHousing::class)) {
+            WithSite("ss_housing") {
+                com.xjtu.toolbox.growth.GrowthScreen(it, com.xjtu.toolbox.growth.GrowthService.HOUSING, back,
+                    onOpenWeb = { url -> router.open(AppRoute.Browser(url)) })
             }
         }
         page<AppRoute.SuperApp>(transition = expand(AppRoute.SuperApp::class)) {
@@ -543,8 +610,8 @@ fun NavEntryBuilder.appPageEntries(
                 )
             }
         }
-        page<AppRoute.DownloadManager>(transition = expand(AppRoute.DownloadManager::class)) {
-            AppDownloadManagerScreen(onBack = back)
+        page<AppRoute.DownloadManager>(transition = expand(AppRoute.DownloadManager::class)) { route ->
+            AppDownloadManagerScreen(onBack = back, focusFileUri = route.focusFileUri)
         }
         page<AppRoute.Lms>(transition = expand(AppRoute.Lms::class)) { route ->
             val manager = loginState.sessionManager
@@ -597,42 +664,56 @@ fun NavEntryBuilder.appPageEntries(
             }
         }
         page<AppRoute.Jiaocai>(transition = expand(AppRoute.Jiaocai::class)) {
-            WithSite("jiaocai") {
-                AppJiaocaiScreen(
-                    site = it,
-                    onBack = back,
-                    onOpenBook = { ssno, title -> router.open(AppRoute.Jiaocai1Reader(ssno, title)) },
-                    initialTab = 0,
-                    authExpiredRoute = AppRoute.Jiaocai,
-                )
-            }
+            AppJiaocaiScreen(
+                site = jiaocaiSite(loginState),
+                onBack = back,
+                onOpenBook = { ssno, title -> router.open(AppRoute.Jiaocai1Reader(ssno, title)) },
+                initialTab = if (loginState.hasCredentials) 0 else 1,
+                authExpiredRoute = AppRoute.Jiaocai,
+            )
         }
         page<AppRoute.Jiaocai1>(transition = expand(AppRoute.Jiaocai1::class)) {
-            WithSite("jiaocai") {
-                AppJiaocaiScreen(
-                    site = it,
-                    onBack = back,
-                    onOpenBook = { ssno, title -> router.open(AppRoute.Jiaocai1Reader(ssno, title)) },
-                    initialTab = 2,
-                    authExpiredRoute = AppRoute.Jiaocai1,
-                )
-            }
+            AppJiaocaiScreen(
+                site = jiaocaiSite(loginState),
+                onBack = back,
+                onOpenBook = { ssno, title -> router.open(AppRoute.Jiaocai1Reader(ssno, title)) },
+                initialTab = if (loginState.hasCredentials) 2 else 1,
+                authExpiredRoute = AppRoute.Jiaocai1,
+            )
         }
         // 横向翻页，关掉页内侧滑返回
         page<AppRoute.Jiaocai1Reader>(
             transition = expand(AppRoute.Jiaocai1Reader::class),
             swipeDismiss = NavSwipeDirection.None,
         ) { reader ->
-            WithSite("jiaocai") {
-                val jiaocai1Context = LocalContext.current
-                val jiaocai1Source = remember(it) { AppJiaocai1Source(it, jiaocai1Context.cacheDir) }
+            val jiaocai1Context = LocalContext.current
+            if (isLocalPdfSsno(reader.ssno)) {
+                val localSource = remember(jiaocai1Context) {
+                    LocalPdfJiaocai1Source(null, AndroidLocalPdfStore(jiaocai1Context))
+                }
                 Jiaocai1ReaderScreen(
-                    source = jiaocai1Source,
+                    source = localSource,
                     shelfStore = remember(jiaocai1Context) { AppJiaocai1ShelfStore(jiaocai1Context) },
                     ssno = reader.ssno,
                     fallbackTitle = reader.title,
                     onBack = back,
                 )
+            } else {
+                WithSite("jiaocai") {
+                    val jiaocai1Source = remember(it, jiaocai1Context) {
+                        LocalPdfJiaocai1Source(
+                            AppJiaocai1Source(it, jiaocai1Context.cacheDir),
+                            AndroidLocalPdfStore(jiaocai1Context),
+                        )
+                    }
+                    Jiaocai1ReaderScreen(
+                        source = jiaocai1Source,
+                        shelfStore = remember(jiaocai1Context) { AppJiaocai1ShelfStore(jiaocai1Context) },
+                        ssno = reader.ssno,
+                        fallbackTitle = reader.title,
+                        onBack = back,
+                    )
+                }
             }
         }
         page<AppRoute.SchoolCourse>(transition = expand(AppRoute.SchoolCourse::class)) {
@@ -684,10 +765,27 @@ fun NavEntryBuilder.appPageEntries(
         page<AppRoute.Fitness>(transition = expand(AppRoute.Fitness::class)) {
             val fitnessContext = LocalContext.current
             val account = loginState.accountId.takeIf { it.isNotEmpty() }
+            val sportsEpoch = com.xjtu.toolbox.account.AccountContext.switchEpoch
+            val sportsCalendar = remember(account, sportsEpoch) {
+                val session = com.xjtu.toolbox.schedule.DataScheduleSession(
+                    { loginState.sessionManager }, { loginState.sessionManager?.credentials },
+                )
+                com.xjtu.toolbox.sports.SportsScheduleCalendar(
+                    com.xjtu.toolbox.data.DataCache(fitnessContext, account),
+                    { session.ensureLogin(userInitiated = false) },
+                    { com.xjtu.toolbox.account.AccountContext.switchEpoch == sportsEpoch },
+                )
+            }
             WithSite("fitness") { site ->
-                FitnessScreen(
-                    source = remember(site) { com.xjtu.toolbox.fitness.FitnessApi(site) },
+                com.xjtu.toolbox.sports.CampusSportsScreen(
+                    source = remember(site, account, sportsEpoch) { com.xjtu.toolbox.fitness.CampusSportsApi(site) },
+                    fitnessSource = remember(site, account, sportsEpoch) { com.xjtu.toolbox.fitness.FitnessApi(site) },
+                    accountKey = "${account.orEmpty()}_$sportsEpoch",
+                    runningAccountId = account.orEmpty(),
+                    runningWebSession = site,
                     onBack = back,
+                    onOpenWeb = { url -> router.open(AppRoute.Browser(url)) },
+                    loadTermStart = sportsCalendar::start,
                     onScoreLoaded = { year, score ->
                         val stat = com.xjtu.toolbox.home.fitnessHomeStat(year.name, score)
                         HomeStats.push(fitnessContext, AppRoute.Fitness, stat.value, stat.detail, account, stat.lines)
@@ -785,34 +883,7 @@ fun NavEntryBuilder.appPageEntries(
             )
         }
         page<AppRoute.Inbox>(transition = expand(AppRoute.Inbox::class)) {
-            val inboxContext = androidx.compose.ui.platform.LocalContext.current
-            val sessionManager = loginState.sessionManager
-            com.xjtu.toolbox.inbox.InboxScreen(
-                source = remember(inboxContext) {
-                    com.xjtu.toolbox.inbox.AppInboxSource(
-                        sessionManager,
-                        com.xjtu.toolbox.inbox.appInboxLibraryBooking(inboxContext, sessionManager),
-                    )
-                },
-                onBack = back,
-                onOpen = { router.open(it) },
-                account = loginState.accountId.ifEmpty { null },
-                onAskPidai = { item ->
-                    com.xjtu.toolbox.agent.AgentPendingPrompt.set(
-                        "展开说说「${item.title}」",
-                        snapshot = "用户从消息收纳里你发的这条消息点进来：\n${item.title}\n${item.body}",
-                    )
-                    router.open(AppRoute.Agent)
-                },
-                onForwardToAgent = { sendToPidai(it, router::open) },
-                termStart = androidx.compose.runtime.produceState<kotlinx.datetime.LocalDate?>(null, inboxContext) {
-                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        runCatching {
-                            com.xjtu.toolbox.schedule.ScheduleCache.readCurrentTermSchedule(com.xjtu.toolbox.data.DataCache(inboxContext))?.start
-                        }.getOrNull()
-                    }
-                }.value,
-            )
+            InboxPage()
         }
         // 扫一扫：顶栏圆钮的落点。ROM 支持金标联盟一镜到底时由 sharedview.SeamlessPageActivity
         // 承载这一屏；其余设备由主界面自己的整屏浮层承载（不压这条路由，见 MainScreen 的 onScan）。
@@ -1007,6 +1078,10 @@ private fun communityDiagnostics(context: android.content.Context): String = lis
         "<details><summary>最近一次崩溃日志</summary>\n\n```\n${it.trim()}\n```\n</details>"
     },
 ).joinToString("\n")
+
+/** 教材中心会话；没账号时为 null，教材页只剩书架里的本地 PDF 可用。 */
+private fun jiaocaiSite(loginState: AppLoginState): SiteSession? =
+    loginState.sessionManager?.getSiteOrNull("jiaocai")?.takeIf { loginState.hasCredentials }
 
 private fun siteKeyForHost(host: String): String = when {
     host == "dzpz.xjtu.edu.cn" -> "dzpz"

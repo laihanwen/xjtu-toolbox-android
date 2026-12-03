@@ -18,6 +18,7 @@ plugins {
 }
 
 android {
+    testOptions { unitTests.isIncludeAndroidResources = true }
     namespace = "com.xjtu.toolbox"
     // compileSdk 跟随 miuix（其 AAR metadata 声明 minCompileSdk = 37）：
     // 消费方的 compileSdk 低于它时 CheckAarMetadata 直接失败。这只是「用哪套 SDK 编译」，
@@ -32,8 +33,8 @@ android {
         // Android 12 起可装；低于 Android 15 时玻璃特效统一退回朴素外观（见 GlassSupport），PDF 取文字不可用
         minSdk = 31
         targetSdk = 36
-        versionCode = 102
-        versionName = "6.3.0"
+        versionCode = 104
+        versionName = "6.3.1"
 
         // 插件系统的设备测试：样例 APK 作为 androidTest asset，见文件末尾的 preparePluginTestAssets
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -110,7 +111,14 @@ android {
     val previewSuffix = providers.gradleProperty("previewSuffix").orNull?.takeIf { it.isNotBlank() }
     buildTypes {
         debug {
-            buildConfigField("boolean", "IS_PREVIEW", "false")
+            // CI 在 dev 分支构建开发版时传 -PpreviewSuffix=dev.N：补上版本号后缀并标记为预览包；
+            // 本地普通 debug 构建不传该属性，行为保持不变。
+            if (previewSuffix != null) {
+                buildConfigField("boolean", "IS_PREVIEW", "true")
+                versionNameSuffix = "-$previewSuffix"
+            } else {
+                buildConfigField("boolean", "IS_PREVIEW", "false")
+            }
             // 用 release 的签名给 debug 包签名。
             // 目的：签名一致才能直接覆盖安装设备上已有的 release 版，不必先卸载——
             // 卸载会连登录态和缓存一起清掉，排查问题时每次都要重登，很折腾。
@@ -244,6 +252,7 @@ dependencies {
     // 不支持时由 :app 的 KitOneTake 回落成 App 内现有的 Compose 转场（见 KitOneTake.kt）。
     implementation(libs.sharedview.kit)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
@@ -307,11 +316,13 @@ dependencies {
     implementation(libs.ktor.serialization.kotlinx.json)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.espresso.core)
     robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
     debugImplementation(libs.androidx.ui.tooling)
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     // 组合追踪：广播 androidx.tracing.perfetto.action.ENABLE_TRACING 后，Perfetto 的 track_event 里有每个重组的组件名
     debugImplementation(libs.androidx.compose.runtime.tracing)
     debugImplementation(libs.androidx.tracing.perfetto)

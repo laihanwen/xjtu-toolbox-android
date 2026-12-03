@@ -85,6 +85,8 @@ data class InboxData(
     val swipe: InboxSwipeSettings = InboxSwipeSettings(),
     /** 用户置顶的消息分类：这几类单列一组排在最前面。 */
     val pinned: Set<String> = emptySet(),
+    /** 成长支持使用独立门户会话，成功刷新时间与一网通办分别记录。 */
+    val growthFetchedAt: Long = 0L,
 )
 
 /** 列表项滑动可选的动作。存的是 [key]：改字面、加动作都不影响老数据。 */
@@ -160,6 +162,8 @@ object InboxCategories {
     const val NOTICE = "msg.notice"
     const val BULLETIN = "msg.bulletin"
     const val COMMUNITY = "msg.community"
+    /** 校园卡余额低于阈值。 */
+    const val CAMPUS_CARD = "msg.campus_card"
     /** 小岱的主动简报与定时任务结果。 */
     const val PIDAI = "msg.pidai"
     private const val SCHOOL_PREFIX = "school:"
@@ -180,6 +184,7 @@ object InboxCategories {
         InboxCategory(NOTICE, "教务新通知"),
         InboxCategory(BULLETIN, "工具箱公告"),
         InboxCategory(COMMUNITY, "社区回复 / @我"),
+        InboxCategory(CAMPUS_CARD, "校园卡余额不足"),
         InboxCategory(PIDAI, "小岱简报"),
     )
 
@@ -206,6 +211,7 @@ object InboxCategories {
         NOTICE -> 0xFF10B981
         BULLETIN -> 0xFF0EA5E9
         COMMUNITY -> 0xFFF59E0B
+        CAMPUS_CARD -> 0xFFEA580C
         PIDAI -> 0xFFA855F7
         else -> 0xFF64748B
     }.toInt()
@@ -531,6 +537,7 @@ object InboxStore {
         update(AccountContext.activeAccountId) { it.copy(pinned = if (pinned) it.pinned + category else it.pinned - category) }
 
     fun setSchoolFetchedAt(at: Long, account: String?) = update(account) { it.copy(schoolFetchedAt = at) }
+    fun setGrowthFetchedAt(at: Long, account: String?) = update(account) { it.copy(growthFetchedAt = at) }
 
     /** 学校消息里出现过的来源，给开关列表自动加行。 */
     fun schoolCategories(data: InboxData): List<String> =

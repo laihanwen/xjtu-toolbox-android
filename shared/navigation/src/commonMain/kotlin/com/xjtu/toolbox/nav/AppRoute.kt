@@ -2,6 +2,7 @@ package com.xjtu.toolbox.nav
 
 import com.xjtu.toolbox.auth.LoginType
 import com.xjtu.toolbox.bulletin.Bulletin
+import com.xjtu.toolbox.jiaocai1.isLocalPdfSsno
 import com.xjtu.toolbox.util.decodeUrlComponentOrNull
 import com.xjtu.toolbox.util.encodeUrlComponent
 import kotlinx.serialization.Serializable
@@ -28,6 +29,9 @@ sealed interface AppRoute : NavKey {
 
     /** 有本地缓存，断网或登录失败时仍可打开。 */
     val offlineCapable: Boolean get() = false
+
+    /** 有不归任何账号的本地内容（导入的 PDF），没登录也能打开。 */
+    val usableWithoutAccount: Boolean get() = false
 
     @Serializable data object Main : AppRoute { override val id get() = "main" }
 
@@ -76,6 +80,30 @@ sealed interface AppRoute : NavKey {
         override val id get() = "ss_activity"
         override val loginType get() = LoginType.SS
     }
+    /** Android 学生成长支持服务目录；办理时各业务仍独立登录和初始化角色。 */
+    @Serializable data object StudentGrowth : AppRoute {
+        override val id get() = "student_growth"
+        override val loginType get() = LoginType.SS_GROWTH
+    }
+    @Serializable data object GrowthMessages : AppRoute {
+        override val id get() = "growth_messages"
+    }
+    @Serializable data object GrowthServices : AppRoute {
+        override val id get() = "growth_services"
+        override val loginType get() = LoginType.SS_GROWTH
+    }
+    @Serializable data class GrowthBusiness(val app: String) : AppRoute {
+        override val id get() = "growth_business/${encode(app)}"
+        override val loginType get() = LoginType.SS_GROWTH
+    }
+    @Serializable data object HolidayRegistration : AppRoute {
+        override val id get() = "holiday_registration"
+        override val loginType get() = LoginType.SS_HOLIDAY
+    }
+    @Serializable data object OffCampusHousing : AppRoute {
+        override val id get() = "off_campus_housing"
+        override val loginType get() = LoginType.SS_HOUSING
+    }
     /** 学期总结，只读本机缓存。 */
     @Serializable data object TermReport : AppRoute { override val id get() = "term_report" }
     @Serializable data object JwappScore : AppRoute {
@@ -103,7 +131,9 @@ sealed interface AppRoute : NavKey {
         override val id get() = "venue"
         override val loginType get() = LoginType.VENUE
     }
-    @Serializable data object DownloadManager : AppRoute { override val id get() = "download_manager" }
+    @Serializable data class DownloadManager(val focusFileUri: String? = null) : AppRoute {
+        override val id get() = "download_manager"
+    }
 
     /** 思源学堂；课程及活动 ID 可用于从待办直达作业详情。 */
     @Serializable data class Lms(val courseId: Int? = null, val activityId: Int? = null) : AppRoute {
@@ -117,16 +147,21 @@ sealed interface AppRoute : NavKey {
     @Serializable data object Jiaocai : AppRoute {
         override val id get() = "jiaocai"
         override val loginType get() = LoginType.JIAOCAI
+        /** 书架里导入的 PDF 不靠教材中心会话。 */
+        override val offlineCapable get() = true
+        override val usableWithoutAccount get() = true
     }
 
     /** 教材全文库（jiaocai1.lib），借教材中心的会话。 */
     @Serializable data object Jiaocai1 : AppRoute {
         override val id get() = "jiaocai1"
         override val loginType get() = LoginType.JIAOCAI
+        override val offlineCapable get() = true
+        override val usableWithoutAccount get() = true
     }
     @Serializable data class Jiaocai1Reader(val ssno: String, val title: String = "") : AppRoute {
         override val id get() = "jiaocai1_reader/$ssno?title=${encode(title)}"
-        override val loginType get() = LoginType.JIAOCAI
+        override val loginType get() = if (isLocalPdfSsno(ssno)) null else LoginType.JIAOCAI
     }
     @Serializable data object SchoolCourse : AppRoute {
         override val id get() = "school_course"
@@ -270,8 +305,9 @@ sealed interface AppRoute : NavKey {
 private val simpleRoutes: Map<String, AppRoute> = listOf(
     AppRoute.Main, AppRoute.Schedule, AppRoute.Agent, AppRoute.Zyxf, AppRoute.PaymentCode,
     AppRoute.EmptyRoom, AppRoute.Notification, AppRoute.Attendance, AppRoute.Judge, AppRoute.SsActivity, AppRoute.TermReport,
+    AppRoute.StudentGrowth, AppRoute.GrowthMessages, AppRoute.GrowthServices, AppRoute.HolidayRegistration, AppRoute.OffCampusHousing,
     AppRoute.JwappScore, AppRoute.Library, AppRoute.CampusCard, AppRoute.Coupon,
-    AppRoute.Transcript, AppRoute.Venue, AppRoute.DownloadManager, AppRoute.SuperApp,
+    AppRoute.Transcript, AppRoute.Venue, AppRoute.DownloadManager(), AppRoute.SuperApp,
     AppRoute.Jiaocai, AppRoute.Jiaocai1, AppRoute.SchoolCourse, AppRoute.SchoolCalendar,
     AppRoute.YellowPage, AppRoute.CampusBus, AppRoute.DegreeProgress, AppRoute.Fitness, AppRoute.Iclassface, AppRoute.Settings, AppRoute.Inbox, AppRoute.QrScan,
     AppRoute.Feedback, AppRoute.Community, AppRoute.Faculty, AppRoute.Accounts,
@@ -293,6 +329,10 @@ fun appRouteOf(id: String): AppRoute? {
         ?.substringAfter('=', missingDelimiterValue = "")
         ?.let { raw -> decodeUrlComponentOrNull(raw) ?: raw }
     return when {
+        path.startsWith("growth_business/") -> path.removePrefix("growth_business/")
+            .let { decodeUrlComponentOrNull(it) }
+            ?.takeIf { it.matches(Regex("[a-z][a-z0-9_]{0,39}")) }
+            ?.let(AppRoute::GrowthBusiness)
         path == "lms" -> AppRoute.Lms(
             param("courseId")?.toIntOrNull()?.takeIf { it > 0 },
             param("activityId")?.toIntOrNull()?.takeIf { it > 0 },

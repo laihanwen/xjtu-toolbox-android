@@ -28,6 +28,7 @@ import com.xjtu.toolbox.schedule.JwxtScheduleApi
 import com.xjtu.toolbox.schedule.ScheduleCache
 import com.xjtu.toolbox.schedule.ScheduleCacheStore
 import com.xjtu.toolbox.schedule.readAs
+import com.xjtu.toolbox.schedule.withoutSaved
 import com.xjtu.toolbox.schedule.writeAs
 import com.xjtu.toolbox.score.ScoreReportApi
 import com.xjtu.toolbox.schedule.XjtuTime
@@ -380,7 +381,7 @@ class AgentToolRegistry(
             "get_notifications" -> getNotifications(
                 args.argStr("source"),
                 args.argInt("limit") ?: 10,
-                (args.argStr("keyword"))?.trim()?.takeIf { it.isNotEmpty() },
+                args.argStr("keyword")?.trim()?.takeIf { it.isNotEmpty() },
             )
             "search_yellow_page" -> searchYellowPage(
                 query = args.argStr("query"),
@@ -411,7 +412,7 @@ class AgentToolRegistry(
             )
             // 给关键词就检索，不给就按目录浏览
             "list_zyxf" -> {
-                val keyword = (args.argStr("keyword")).orEmpty()
+                val keyword = args.argStr("keyword").orEmpty()
                 if (keyword.isNotBlank()) searchZyxf(keyword)
                 else browseZyxf(args.argInt("folder_id") ?: 0)
             }
@@ -428,7 +429,7 @@ class AgentToolRegistry(
             "activity" -> ssActivity(args.argStr("action"), args.argStr("keyword"), args.argStr("id"), args.argStr("order"),
                 confirmed = args.argBool(USER_CONFIRMED_ARG) == true)
             "get_lms" -> {
-                val course = (args.argStr("course")).orEmpty()
+                val course = args.argStr("course").orEmpty()
                 when {
                     args.argStr("scope") == "assignments" -> getLmsAssignments()
                     course.isBlank() -> getLmsCourses()
@@ -436,15 +437,15 @@ class AgentToolRegistry(
                 }
             }
             "get_lms_activity" -> {
-                val file = (args.argStr("file")).orEmpty()
+                val file = args.argStr("file").orEmpty()
                 if (file.isNotBlank()) readLmsAttachment(args.argStr("course"), args.argStr("activity"), file, docOptions(args))
                 else getLmsActivityDetail(args.argStr("course"), args.argStr("activity"))
             }
             "get_fitness_score" -> getFitnessScore(args.argStr("year"))
             // 给了 key 和 value 是改，否则列出全部设置
             "app_setting" -> {
-                val key = (args.argStr("key")).orEmpty()
-                val value = (args.argStr("value")).orEmpty()
+                val key = args.argStr("key").orEmpty()
+                val value = args.argStr("value").orEmpty()
                 if (key.isBlank() || value.isBlank()) host.readAppSettings() else host.writeAppSetting(key, value)
             }
             "open_page" -> openPage(args.argStr("page"), args.argStr("service"))
@@ -850,9 +851,10 @@ class AgentToolRegistry(
             val dayCourses = courses.filter { it.dayOfWeek == targetDate.dayOfWeek.value && it.isInWeek(weekNum) }
                 .sortedBy { it.clockMinutes(targetSummer).first }
             val holiday = holidays[targetDate]
+            val calendarNote = systemCalendarNote(targetDate, 1, termCode, startDate)
             if (dayCourses.isEmpty()) {
                 return "${targetDate} 第${weekNum}周${dayNames[targetDate.dayOfWeek.value]}｜无课" +
-                    (holiday?.let { "｜法定假日 $it" } ?: "")
+                    (holiday?.let { "｜法定假日 $it" } ?: "") + calendarNote.ifNotEmpty { "\n$it" }
             }
             pendingWidgets.add(ScheduleWidget("${targetDate} 第${weekNum}周${dayNames[targetDate.dayOfWeek.value]}", dayCourses))
             return buildString {
@@ -863,6 +865,7 @@ class AgentToolRegistry(
                 }
                 append("\n")
                 dayCourses.forEach { c -> append(agentCourseLine(c, targetSummer, withTeacher = true)).append('\n') }
+                append(calendarNote)
             }.withAgentChangeNote(changeNote)
         } else {
             val today = LocalDate.now(CampusZoneId)
@@ -874,7 +877,8 @@ class AgentToolRegistry(
                 .sortedWith(compareBy({ it.dayOfWeek }, {
                     it.clockMinutes(XjtuTime.isSummerTime(monday.plusDays((it.dayOfWeek - 1).toLong()).monthValue)).first
                 }))
-            if (weekCourses.isEmpty()) return "第${weekNum}周没有课。"
+            val calendarNote = systemCalendarNote(monday, 7, termCode, startDate)
+            if (weekCourses.isEmpty()) return "第${weekNum}周没有课。" + calendarNote.ifNotEmpty { "\n$it" }
             pendingWidgets.add(ScheduleWidget("第${weekNum}周课表", weekCourses))
             return buildString {
                 append("第${weekNum}周：\n")
@@ -884,9 +888,34 @@ class AgentToolRegistry(
                     if (!c.isUserCreated) holidays[day]?.let { append("｜停课（$it）") }
                     append('\n')
                 }
+                append(calendarNote)
             }.withAgentChangeNote(changeNote)
         }
     }
+
+    private inline fun String.ifNotEmpty(block: (String) -> String): String = if (isEmpty()) "" else block(this)
+
+    /** 系统日历里 [from] 起 [days] 天的日程，一条一行；用户没允许或没有时空串。 */
+    private suspend fun systemCalendarNote(from: LocalDate, days: Int, termCode: String, startDate: LocalDate): String {
+        val (begin, end) = com.xjtu.toolbox.schedule.SystemCalendarRules.queryWindow(from.toKx(), days)
+        val all = runCatching { env.systemCalendar(begin, end) }.getOrDefault(emptyList())
+        if (all.isEmpty()) return ""
+        val saved = runCatching {
+            env.customCourses.getByTerm(com.xjtu.toolbox.account.AccountContext.activeAccountId ?: "", termCode)
+        }.getOrDefault(emptyList())
+        val events = all.withoutSaved(saved, startDate.toKx())
+        fun hhmm(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
+        val lines = (0 until days).flatMap { offset ->
+            val day = from.plusDays(offset.toLong())
+            com.xjtu.toolbox.schedule.calendarSlicesOn(day.toKx(), events).map { slice ->
+                val time = if (slice.allDay) "全天" else hhmm(slice.startMinute) +
+                    if (slice.endMinute > slice.startMinute) "–" + hhmm(slice.endMinute) else ""
+                listOfNotNull(slice.event.title, "$day $time", slice.event.location.ifBlank { null }).joinToString("｜")
+            }
+        }
+        return if (lines.isEmpty()) "" else "系统日历：\n" + lines.joinToString("\n")
+    }
+
     /**
      * 教务的调停课记录（课表已按它合并过），只提这次列出的课相关的；报太多反而像凑数，
      * 取最后 3 条（记录按申请时间排）。
@@ -1530,7 +1559,7 @@ class AgentToolRegistry(
                     it.textbookName.contains(key, ignoreCase = true)
             }
             if (filtered.isEmpty()) {
-                return ToolReply.empty("textbooks; term: $termCode" + (if (key.isBlank()) "" else "; course: $key"))
+                return ToolReply.empty("textbooks; term: $termCode" + if (key.isBlank()) "" else "; course: $key")
             }
             return buildString {
                 if (cached) append("source: cache\n")
@@ -2013,7 +2042,7 @@ class AgentToolRegistry(
             "ok: added; term: $termCode; title: $name; weekday: ${entity.dayOfWeek}; " +
                 "time: ${"%02d:%02d".format(startTime.hour, startTime.minute)}-${"%02d:%02d".format(endTime.hour, endTime.minute)}; " +
                 "weeks: ${com.xjtu.toolbox.schedule.CustomCourseConflicts.describeWeeks(weekList.sorted())}" +
-                (if (conflicts.isNotEmpty()) "; overlaps_kept: ${conflicts.joinToString("；")}" else "")
+                if (conflicts.isNotEmpty()) "; overlaps_kept: ${conflicts.joinToString("；")}" else ""
         } catch (e: Exception) {
             ToolReply.failed("add_schedule_event", e.message)
         }

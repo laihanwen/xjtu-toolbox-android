@@ -10,6 +10,18 @@ import kotlin.test.Test
  */
 class AppRouteTest {
     @Test
+    fun `成长支持首页和目录使用门户认证且保留业务独立认证`() {
+        listOf(AppRoute.StudentGrowth, AppRoute.GrowthServices).forEach { route ->
+            assertEquals(com.xjtu.toolbox.auth.LoginType.SS_GROWTH, route.loginType)
+            assertEquals(route, appRouteOf(route.id))
+        }
+        assertEquals(com.xjtu.toolbox.auth.LoginType.SS_HOLIDAY, AppRoute.HolidayRegistration.loginType)
+        assertEquals(com.xjtu.toolbox.auth.LoginType.SS_HOUSING, AppRoute.OffCampusHousing.loginType)
+        assertNull(AppRoute.GrowthMessages.loginType, "旧消息入口展示统一消息收纳，不单独强制登录门户")
+        assertEquals(AppRoute.GrowthMessages, appRouteOf("growth_messages"))
+    }
+
+    @Test
     fun `在读证明保留工作流参数并复用电子凭证认证`() {
         com.xjtu.toolbox.home.EnrollmentCertificate.entries.forEach { certificate ->
             val route = AppRoute.Browser(certificate.url)
@@ -17,6 +29,14 @@ class AppRouteTest {
             assertEquals(com.xjtu.toolbox.auth.LoginType.DZPZ, route.loginType)
         }
         assertNull(AppRoute.Browser("https://dzpz.xjtu.edu.cn.example.org/").loginType)
+    }
+
+    @Test
+    fun `本地 PDF 阅读不要登录且来回一致，全文库的书仍要登录`() {
+        val local = AppRoute.Jiaocai1Reader("local:0123abcd", "讲义")
+        assertNull(local.loginType)
+        assertEquals(local, appRouteOf(local.id))
+        assertEquals(com.xjtu.toolbox.auth.LoginType.JIAOCAI, AppRoute.Jiaocai1Reader("12345", "高数").loginType)
     }
 
     @Test
@@ -87,10 +107,19 @@ class AppRouteTest {
         val stack = listOf(
             AppRoute.Main, AppRoute.Settings, AppRoute.Lms(7),
             AppRoute.Browser("https://a.b/?c=中"), AppRoute.Jiaocai1Reader("1", "书"),
+            AppRoute.DownloadManager(focusFileUri = "content://media/external/downloads/42"),
         )
         val ser = kotlinx.serialization.serializer<List<AppRoute>>()
         val json = kotlinx.serialization.json.Json.encodeToString(ser, stack)
         assertEquals(stack, kotlinx.serialization.json.Json.decodeFromString(ser, json))
+    }
+
+    @Test
+    fun `旧返回栈和快捷方式还能打开下载管理`() {
+        val previous = """{"type":"com.xjtu.toolbox.nav.AppRoute.DownloadManager"}"""
+        val restored = kotlinx.serialization.json.Json.decodeFromString(AppRoute.serializer(), previous)
+        assertEquals(AppRoute.DownloadManager(), restored)
+        assertEquals(restored, appRouteOf("download_manager"))
     }
 
     @Test

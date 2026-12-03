@@ -34,7 +34,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -374,7 +376,6 @@ fun ScheduleGrid(
                     if (group.slots.size == 1) {
                         val placed = group.slots[0]
                         val slot = placed.slot
-                        val isExam = (slot as? CourseItem)?.isExam == true
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -386,8 +387,8 @@ fun ScheduleGrid(
                                 location = slot.slotLocation,
                                 weekInfo = formatWeekInfo(slot, showWeeks),
                                 spanSections = ceil(placed.end - placed.start).toInt().coerceAtLeast(1),
-                                color = if (isExam) MiuixTheme.colorScheme.error else courseColors.colorOf(slot.slotName),
-                                tag = if (isExam) "考试" else null,
+                                color = slotColor(slot, courseColors),
+                                tag = slotTag(slot),
                                 badge = slotBadge(slot),
                                 onClick = { onSlotClick(slot) }
                             )
@@ -477,6 +478,21 @@ private fun formatWeekInfo(slot: ScheduleSlot, showWeeks: Boolean): String {
 private fun formatMinuteOfDay(minute: Int): String =
     "${formatTwoDigits(minute / 60)}:${formatTwoDigits(minute % 60)}"
 
+/** 格子颜色：考试红、系统日历一个固定色，其余按课名配色。 */
+@Composable
+private fun slotColor(slot: ScheduleSlot, courseColors: Map<String, Color>): Color {
+    val course = slot as? CourseItem
+    return when {
+        course?.isExam == true -> MiuixTheme.colorScheme.error
+        course?.isSystemCalendar == true -> SystemCalendarAccent
+        else -> courseColors.colorOf(slot.slotName)
+    }
+}
+
+private fun slotTag(slot: ScheduleSlot): String? = (slot as? CourseItem)?.let {
+    if (it.isExam) "考试" else if (it.isSystemCalendar) "日历" else null
+}
+
 // ── 冲突课程翻页卡片 ──
 
 @Composable
@@ -491,8 +507,23 @@ private fun FlippableCourseCell(
 ) {
     val pagerState = rememberPagerState(pageCount = { slots.size })
     val groupY = yOf(groupStart)
+    // 这一格的横划只管这一格：翻到最后一张还继续划时，剩下的位移与惯性在边界上被吞掉，
+    // 不再冒到外层「横滑切周」那一层去（#724：划的是同时间的两门课，动的却是整张课表）。
+    // 还能翻的时候一律让开，内层翻页的手感一点不变。单张的格子（slots.size == 1）两头都到头，
+    // 这里的横向手势整片不接——那种格子里的横划本来就该交给外层的周翻页。
+    //
+    // 方向要按 RTL 折算：横向位移的正负在镜像排版下语义是反的，写死 LTR 会让首页 / 末页划不动。
+    // 排版方向是本页的组合期常量（运行中变它必然整体重组），直接进 remember 的 key 就行
+    val layoutDirection = LocalLayoutDirection.current
+    val swipeGuard = remember(pagerState, slots.size, layoutDirection) {
+        HorizontalSwipeGuard(
+            canForward = { pagerState.canScrollForward },
+            canBackward = { pagerState.canScrollBackward },
+            layoutDirection = { layoutDirection },
+        )
+    }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().then(if (slots.size > 1) Modifier.nestedScroll(swipeGuard) else Modifier)) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
@@ -507,14 +538,13 @@ private fun FlippableCourseCell(
                         .height(yOf(placed.end) - yOf(placed.start))
                         .offset(y = yOf(placed.start) - groupY)
                 ) {
-                    val isExam = (slot as? CourseItem)?.isExam == true
                     CourseCell(
                         name = slot.slotName,
                         location = slot.slotLocation,
                         weekInfo = formatWeekInfo(slot, showWeeks),
                         spanSections = ceil(placed.end - placed.start).toInt().coerceAtLeast(1),
-                        color = if (isExam) MiuixTheme.colorScheme.error else courseColors.colorOf(slot.slotName),
-                        tag = if (isExam) "考试" else null,
+                        color = slotColor(slot, courseColors),
+                        tag = slotTag(slot),
                         badge = slotBadge(slot),
                         onClick = { onSlotClick(slot) }
                     )

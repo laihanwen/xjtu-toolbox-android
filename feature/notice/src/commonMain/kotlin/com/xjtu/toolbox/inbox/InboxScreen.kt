@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.EditCalendar
@@ -70,6 +71,7 @@ import com.xjtu.toolbox.auth.LoginType
 import com.xjtu.toolbox.schedule.colorOf
 import com.xjtu.toolbox.schedule.rememberCourseColors
 import com.xjtu.toolbox.ui.adaptive.readableWidth
+import com.xjtu.toolbox.ui.components.SwipeActionRow
 import com.xjtu.toolbox.ui.components.AppPullToRefresh
 import com.xjtu.toolbox.ui.components.SwitchPreference
 import com.xjtu.toolbox.ui.components.AppSegmentedTabs
@@ -235,9 +237,13 @@ fun InboxScreen(
         refreshing = true
         error = null
         try {
-            source.refresh(account)
+            var fetchFailure: Exception? = null
+            try { source.refresh(account) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { fetchFailure = e }
             // 本端专属的补拉（:app 现查图书馆座位；Web 空实现）
             source.afterRefresh(data)
+            fetchFailure?.let { throw it }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -623,6 +629,7 @@ private fun categoryIcon(category: String): ImageVector = when (category) {
     InboxCategories.ATTENDANCE -> Icons.Default.Warning
     InboxCategories.NOTICE -> Icons.Outlined.Newspaper
     InboxCategories.BULLETIN -> Icons.Default.Campaign
+    InboxCategories.CAMPUS_CARD -> Icons.Default.CreditCard
     InboxCategories.PIDAI -> Icons.Default.AutoAwesome
     else -> Icons.Default.School
 }

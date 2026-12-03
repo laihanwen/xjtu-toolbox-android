@@ -380,7 +380,7 @@ internal val DESKTOP_SUPPORTED_ROUTES = listOf(
     AppRoute.Transcript to "电子成绩单",
     AppRoute.Coupon to "加餐券",
 
-    AppRoute.DownloadManager to "下载管理",
+    AppRoute.DownloadManager() to "下载管理",
 
     AppRoute.Attendance to "考勤",
     // `Lms` 是带 `courseId` 的 data class（其余多数是 data object）⇒ 这一栏要用**默认实例**
@@ -809,13 +809,14 @@ private fun DesktopPage(
                 onBack = back,
             )
         }
-        AppRoute.DownloadManager -> DownloadManagerScreen(
-                host = DesktopDownloads.manager,
+        is AppRoute.DownloadManager -> DownloadManagerScreen(
+            host = DesktopDownloads.manager,
             onBack = back,
             dirInfo = DesktopDownloads.dirInfo,
             // 文件那一组：桌面的「登记表」就是 ~/Downloads 这个目录本身（见那个 object 的 KDoc）
             files = DesktopDownloadedFilesHost,
             onPlayTask = { task -> DesktopDownloads.openDownloadedFile(task.filePath) },
+            focusFileUri = route.focusFileUri,
         )
         // 设置：屏与手机同一份，这一端只给偏好存储与宿主槽位（声明真会照着办的行，见 DesktopSettingsHost）
         AppRoute.Settings -> SettingsScreen(
@@ -924,6 +925,12 @@ private fun DesktopPage(
             )
         }
         AppRoute.TermReport -> DesktopTermReportScreen(auth, back)
+        AppRoute.GrowthMessages -> NotPortedScreen(onNavigate)
+        AppRoute.GrowthServices -> NotPortedScreen(onNavigate)
+        is AppRoute.GrowthBusiness -> NotPortedScreen(onNavigate)
+        AppRoute.StudentGrowth -> NotPortedScreen(onNavigate)
+        AppRoute.HolidayRegistration -> NotPortedScreen(onNavigate)
+        AppRoute.OffCampusHousing -> NotPortedScreen(onNavigate)
         AppRoute.SuperApp -> NotPortedScreen(onNavigate)
 
         // 插件系统整块在 :app：dex 加载、内置浏览器、本机文件与通知都是安卓专属，桌面端没有这一套。
